@@ -40,16 +40,24 @@ class ListDirTool(BaseTool):
         "required": [],
     }
 
+    # 初始化目录工具，可选绑定严格工作区边界
+    def __init__(self, workspace: Path | None = None) -> None:
+        self._workspace = workspace
+
     # 以树状格式列出目录内容，深度和条数有上限
     async def invoke(self, params: dict[str, object]) -> ToolResult:
         p = ListDirParams.model_validate(params)
         path_str = p.path
         max_depth = p.max_depth
 
-        if ".." in Path(path_str).parts:
-            raise PermissionError(f"path traversal not allowed: {path_str}")
+        if self._workspace is not None:
+            from kama_claude.core.tools.workspace import resolve_workspace_path
 
-        root = Path(path_str)
+            root = resolve_workspace_path(self._workspace, path_str)
+        elif ".." in Path(path_str).parts:
+            raise PermissionError(f"path traversal not allowed: {path_str}")
+        else:
+            root = Path(path_str)
         if not root.exists():
             raise FileNotFoundError(f"no such directory: {path_str}")
         if not root.is_dir():
@@ -68,10 +76,12 @@ class ListDirTool(BaseTool):
                     lines.append(f"{prefix}... (truncated)")
                     return
                 connector = "└── " if i == len(entries) - 1 else "├── "
-                suffix = "/" if entry.is_dir() else ""
+                is_symlink = entry.is_symlink()
+                suffix = "@" if is_symlink else "/" if entry.is_dir() else ""
                 lines.append(f"{prefix}{connector}{entry.name}{suffix}")
                 count += 1
-                if entry.is_dir() and depth < max_depth:
+                # 不跟随目录符号链接，避免工作区内链接指向区外目录后泄露内容。
+                if entry.is_dir() and not is_symlink and depth < max_depth:
                     extension = "    " if i == len(entries) - 1 else "│   "
                     _walk(entry, depth + 1, prefix + extension)
 

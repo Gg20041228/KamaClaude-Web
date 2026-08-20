@@ -6,7 +6,7 @@ import pytest
 from pydantic import BaseModel
 
 from kama_claude.core.events.bus import EventBus
-from kama_claude.core.llm.provider import AnthropicProvider
+from kama_claude.core.llm.provider import AnthropicProvider, DeepSeekProvider, create_provider
 from kama_claude.core.llm.types import LlmResponse
 
 # --- helpers -----------------------------------------------------------------
@@ -191,6 +191,25 @@ async def test_missing_api_key_raises_system_exit(monkeypatch: pytest.MonkeyPatc
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     with pytest.raises(SystemExit):
         AnthropicProvider(model="any")
+
+
+def test_deepseek_provider_requires_own_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    with pytest.raises(SystemExit, match="DEEPSEEK_API_KEY not set"):
+        DeepSeekProvider(model="deepseek-v4-flash")
+
+
+def test_deepseek_provider_accepts_injected_client() -> None:
+    client = MagicMock()
+    provider = DeepSeekProvider(model="deepseek-v4-flash", client=client)
+
+    assert provider._client is client
+    assert provider._model == "deepseek-v4-flash"
+
+
+def test_provider_factory_rejects_unknown_provider() -> None:
+    with pytest.raises(ValueError, match="unsupported LLM provider"):
+        create_provider("unknown", "model")
 
 
 # 功能：验证空流式响应不发布任何 llm.token 事件且 result.text 为空字符串

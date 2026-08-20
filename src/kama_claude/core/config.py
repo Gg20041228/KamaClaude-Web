@@ -16,7 +16,9 @@ _DEFAULT_LOG_FORMAT = "text"
 _DEFAULT_CONFIG_PATH = "~/.kama/config.toml"
 _DEFAULT_MAX_STEPS = 20
 _DEFAULT_MODEL = "claude-sonnet-4-6"
+_DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-flash"
 _DEFAULT_TRACE_FILE = "~/.kama/traces/daemon.jsonl"
+_RESTRICTED_SAFE_TOOLS = frozenset({"read_file", "list_dir"})
 
 
 @dataclass
@@ -33,6 +35,7 @@ class AgentConfig:
 
 @dataclass
 class LlmConfig:
+    provider: str = "anthropic"  # "anthropic" | "deepseek"
     default_model: str = _DEFAULT_MODEL
     router: str = "static"  # "static" | "rule_based" (S4) | "cost_budget" (S6)
 
@@ -51,25 +54,38 @@ class PermissionConfig:
 
 @dataclass
 class CompactionConfig:
-    auto_threshold: float = 0.0    # context_pct 触发自动压缩的阈值（0 表示禁用，推荐用手动 /compact）
+    auto_threshold: float = 0.0  # context_pct 触发自动压缩的阈值（0 表示禁用，推荐用手动 /compact）
     tool_result_limit: int = 8_000  # tool_result 截断触发字符数
-    tool_result_keep: int = 4_000   # 截断后保留的前缀字符数
+    tool_result_keep: int = 4_000  # 截断后保留的前缀字符数
 
 
 @dataclass
 class McpServerConfig:
     name: str
-    transport: str = "stdio"       # "stdio" | "tcp"
-    command: str = ""              # stdio 专用：可执行文件路径
+    transport: str = "stdio"  # "stdio" | "tcp"
+    command: str = ""  # stdio 专用：可执行文件路径
     args: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
-    host: str = "localhost"        # tcp 专用
-    port: int = 3000               # tcp 专用
+    host: str = "localhost"  # tcp 专用
+    port: int = 3000  # tcp 专用
 
 
 @dataclass
 class McpConfig:
     servers: list[McpServerConfig] = field(default_factory=list)
+
+
+@dataclass
+class DatabaseConfig:
+    # 留空时继续使用现有文件存储；数据库后端接入 SessionManager 后再启用。
+    url: str = field(default="", repr=False)
+
+
+@dataclass
+class DeploymentConfig:
+    mode: str = "local"
+    allowed_tools: list[str] = field(default_factory=list)
+    fixed_workspace: str = ""
 
 
 @dataclass
@@ -83,6 +99,8 @@ class KamaConfig:
     permission: PermissionConfig = field(default_factory=PermissionConfig)
     compaction: CompactionConfig = field(default_factory=CompactionConfig)
     mcp: McpConfig = field(default_factory=McpConfig)
+    database: DatabaseConfig = field(default_factory=DatabaseConfig)
+    deployment: DeploymentConfig = field(default_factory=DeploymentConfig)
 
 
 # 构建并返回运行时配置：默认值 → 全局 TOML → 项目本地 TOML → .env → 系统环境变量（后者优先级最高）
@@ -117,7 +135,18 @@ def get_config() -> KamaConfig:
 
 # 将已解析的 TOML 根表写入 config；未知小节或类型错误时退出进程
 def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
-    unknown = set(data.keys()) - {"core", "logging", "agent", "llm", "trace", "permission", "compaction", "mcp"}
+    unknown = set(data.keys()) - {
+        "core",
+        "logging",
+        "agent",
+        "llm",
+        "trace",
+        "permission",
+        "compaction",
+        "mcp",
+        "database",
+        "deployment",
+    }
     if unknown:
         raise SystemExit(f"Unknown top-level config keys: {', '.join(sorted(unknown))}")
 
@@ -138,6 +167,46 @@ def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
             if not isinstance(val, int):
                 raise SystemExit("Config error: core.port must be an integer")
             config.port = val
+
+    if "database" in data:
+        database = data["database"]
+        if not isinstance(database, dict):
+            raise SystemExit("Config error: [database] must be a table")
+        unknown_database = set(database.keys()) - {"url"}
+        if unknown_database:
+            raise SystemExit(f"Unknown [database] keys: {', '.join(sorted(unknown_database))}")
+        if "url" in database:
+            val = database["url"]
+            if not isinstance(val, str):
+                raise SystemExit("Config error: database.url must be a string")
+            config.database.url = val
+
+    if "deployment" in data:
+        deployment = data["deployment"]
+        if not isinstance(deployment, dict):
+            raise SystemExit("Config error: [deployment] must be a table")
+        unknown_deployment = set(deployment.keys()) - {
+            "mode",
+            "allowed_tools",
+            "fixed_workspace",
+        }
+        if unknown_deployment:
+            raise SystemExit(f"Unknown [deployment] keys: {', '.join(sorted(unknown_deployment))}")
+        if "mode" in deployment:
+            val = deployment["mode"]
+            if val not in ("local", "restricted"):
+                raise SystemExit("Config error: deployment.mode must be 'local' or 'restricted'")
+            config.deployment.mode = val
+        if "allowed_tools" in deployment:
+            val = deployment["allowed_tools"]
+            if not isinstance(val, list) or not all(isinstance(tool, str) for tool in val):
+                raise SystemExit("Config error: deployment.allowed_tools must be a list of strings")
+            config.deployment.allowed_tools = [tool.strip() for tool in val if tool.strip()]
+        if "fixed_workspace" in deployment:
+            val = deployment["fixed_workspace"]
+            if not isinstance(val, str):
+                raise SystemExit("Config error: deployment.fixed_workspace must be a string")
+            config.deployment.fixed_workspace = val
 
     if "logging" in data:
         log = data["logging"]
@@ -170,9 +239,14 @@ def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
         llm = data["llm"]
         if not isinstance(llm, dict):
             raise SystemExit("Config error: [llm] must be a table")
-        unknown_llm: set[str] = set(llm.keys()) - {"default_model", "router"}
+        unknown_llm: set[str] = set(llm.keys()) - {"provider", "default_model", "router"}
         if unknown_llm:
             raise SystemExit(f"Unknown [llm] keys: {', '.join(sorted(unknown_llm))}")
+        if "provider" in llm:
+            val = llm["provider"]
+            if val not in ("anthropic", "deepseek"):
+                raise SystemExit("Config error: llm.provider must be 'anthropic' or 'deepseek'")
+            config.llm.provider = val
         if "default_model" in llm:
             val = llm["default_model"]
             if not isinstance(val, str):
@@ -224,7 +298,11 @@ def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
         comp = data["compaction"]
         if not isinstance(comp, dict):
             raise SystemExit("Config error: [compaction] must be a table")
-        unknown_comp: set[str] = set(comp.keys()) - {"auto_threshold", "tool_result_limit", "tool_result_keep"}
+        unknown_comp: set[str] = set(comp.keys()) - {
+            "auto_threshold",
+            "tool_result_limit",
+            "tool_result_keep",
+        }
         if unknown_comp:
             raise SystemExit(f"Unknown [compaction] keys: {', '.join(sorted(unknown_comp))}")
         if "auto_threshold" in comp:
@@ -235,12 +313,16 @@ def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
         if "tool_result_limit" in comp:
             val = comp["tool_result_limit"]
             if not isinstance(val, int) or val <= 0:
-                raise SystemExit("Config error: compaction.tool_result_limit must be a positive integer")
+                raise SystemExit(
+                    "Config error: compaction.tool_result_limit must be a positive integer"
+                )
             config.compaction.tool_result_limit = val
         if "tool_result_keep" in comp:
             val = comp["tool_result_keep"]
             if not isinstance(val, int) or val <= 0:
-                raise SystemExit("Config error: compaction.tool_result_keep must be a positive integer")
+                raise SystemExit(
+                    "Config error: compaction.tool_result_keep must be a positive integer"
+                )
             config.compaction.tool_result_keep = val
 
     if "mcp" in data:
@@ -261,7 +343,9 @@ def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
                 raise SystemExit(f"Config error: mcp.servers[{i}].name must be a non-empty string")
             transport = srv.get("transport", "stdio")
             if transport not in ("stdio", "tcp"):
-                raise SystemExit(f"Config error: mcp.servers[{i}].transport must be 'stdio' or 'tcp'")
+                raise SystemExit(
+                    f"Config error: mcp.servers[{i}].transport must be 'stdio' or 'tcp'"
+                )
             s = McpServerConfig(name=name, transport=transport)
             if "command" in srv:
                 val = srv["command"]
@@ -293,6 +377,10 @@ def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
 
 # 用 KAMA_* 环境变量覆盖 config 中对应字段（若变量已设置）
 def _apply_env(config: KamaConfig) -> None:
+    database_url = os.environ.get("KAMA_DATABASE_URL")
+    if database_url is not None:
+        config.database.url = database_url
+
     host = os.environ.get("KAMA_HOST")
     if host is not None:
         config.host = host
@@ -331,9 +419,17 @@ def _apply_env(config: KamaConfig) -> None:
                 f"Config error: KAMA_MAX_STEPS must be an integer, got: {max_steps_str!r}"
             )
 
+    provider = os.environ.get("KAMA_LLM_PROVIDER")
+    if provider is not None:
+        if provider not in ("anthropic", "deepseek"):
+            raise SystemExit("Config error: KAMA_LLM_PROVIDER must be 'anthropic' or 'deepseek'")
+        config.llm.provider = provider
+
     default_model = os.environ.get("KAMA_LLM_DEFAULT_MODEL")
     if default_model is not None:
         config.llm.default_model = default_model
+    elif config.llm.provider == "deepseek" and config.llm.default_model == _DEFAULT_MODEL:
+        config.llm.default_model = _DEFAULT_DEEPSEEK_MODEL
 
     trace_enabled = os.environ.get("KAMA_TRACE_ENABLED")
     if trace_enabled is not None:
@@ -367,7 +463,8 @@ def _apply_env(config: KamaConfig) -> None:
             compact_threshold_val = float(compact_threshold)
             if not (0.0 <= compact_threshold_val <= 1.0):
                 raise SystemExit(
-                    f"Config error: KAMA_COMPACT_THRESHOLD must be between 0 and 1, got: {compact_threshold!r}"
+                    "Config error: KAMA_COMPACT_THRESHOLD must be between 0 and 1, "
+                    f"got: {compact_threshold!r}"
                 )
             config.compaction.auto_threshold = compact_threshold_val
         except ValueError:
@@ -381,12 +478,14 @@ def _apply_env(config: KamaConfig) -> None:
             compact_tool_limit_val = int(compact_tool_limit)
             if compact_tool_limit_val <= 0:
                 raise SystemExit(
-                    f"Config error: KAMA_COMPACT_TOOL_LIMIT must be a positive integer, got: {compact_tool_limit!r}"
+                    "Config error: KAMA_COMPACT_TOOL_LIMIT must be a positive integer, "
+                    f"got: {compact_tool_limit!r}"
                 )
             config.compaction.tool_result_limit = compact_tool_limit_val
         except ValueError:
             raise SystemExit(
-                f"Config error: KAMA_COMPACT_TOOL_LIMIT must be an integer, got: {compact_tool_limit!r}"
+                "Config error: KAMA_COMPACT_TOOL_LIMIT must be an integer, "
+                f"got: {compact_tool_limit!r}"
             )
 
     compact_tool_keep = os.environ.get("KAMA_COMPACT_TOOL_KEEP")
@@ -395,10 +494,43 @@ def _apply_env(config: KamaConfig) -> None:
             compact_tool_keep_val = int(compact_tool_keep)
             if compact_tool_keep_val <= 0:
                 raise SystemExit(
-                    f"Config error: KAMA_COMPACT_TOOL_KEEP must be a positive integer, got: {compact_tool_keep!r}"
+                    "Config error: KAMA_COMPACT_TOOL_KEEP must be a positive integer, "
+                    f"got: {compact_tool_keep!r}"
                 )
             config.compaction.tool_result_keep = compact_tool_keep_val
         except ValueError:
             raise SystemExit(
-                f"Config error: KAMA_COMPACT_TOOL_KEEP must be an integer, got: {compact_tool_keep!r}"
+                "Config error: KAMA_COMPACT_TOOL_KEEP must be an integer, "
+                f"got: {compact_tool_keep!r}"
+            )
+
+    deployment_mode = os.environ.get("KAMA_DEPLOYMENT_MODE")
+    if deployment_mode is not None:
+        if deployment_mode not in ("local", "restricted"):
+            raise SystemExit("Config error: KAMA_DEPLOYMENT_MODE must be 'local' or 'restricted'")
+        config.deployment.mode = deployment_mode
+
+    allowed_tools = os.environ.get("KAMA_ALLOWED_TOOLS")
+    if allowed_tools is not None:
+        config.deployment.allowed_tools = [
+            tool.strip() for tool in allowed_tools.split(",") if tool.strip()
+        ]
+
+    fixed_workspace = os.environ.get("KAMA_FIXED_WORKSPACE")
+    if fixed_workspace is not None:
+        config.deployment.fixed_workspace = fixed_workspace.strip()
+
+    if config.deployment.mode == "restricted":
+        if not config.deployment.allowed_tools:
+            config.deployment.allowed_tools = ["read_file", "list_dir"]
+        unsafe_tools = set(config.deployment.allowed_tools) - _RESTRICTED_SAFE_TOOLS
+        if unsafe_tools:
+            raise SystemExit(
+                "Config error: restricted deployment only allows read_file and "
+                f"list_dir, got: {', '.join(sorted(unsafe_tools))}"
+            )
+        if not config.deployment.fixed_workspace:
+            raise SystemExit(
+                "Config error: KAMA_FIXED_WORKSPACE is required "
+                "when KAMA_DEPLOYMENT_MODE=restricted"
             )

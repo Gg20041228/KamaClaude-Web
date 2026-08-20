@@ -14,5 +14,7 @@ build/
 uv.lock
 .idea/
 .DS_Store
+node_modules/
+*.tsbuildinfo
 *.log
 workspace/

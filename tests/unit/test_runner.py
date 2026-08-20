@@ -9,6 +9,7 @@ from kama_claude.core.config import KamaConfig
 from kama_claude.core.events.bus import EventBus
 from kama_claude.core.llm.types import LlmResponse, ToolCallBlock
 from kama_claude.core.runner import AgentRunner
+from kama_claude.core.task.manager import TaskManager
 
 # --- mock provider -----------------------------------------------------------
 
@@ -123,10 +124,48 @@ async def test_run_started_event_published(tmp_path: Path) -> None:
 async def test_run_finished_event_published_on_success(tmp_path: Path) -> None:
     events = await _run(tmp_path=tmp_path)
     finished = next(
-        (e for e in events if e.type == "run.finished"), None  # type: ignore[attr-defined]
+        (e for e in events if e.type == "run.finished"),
+        None,  # type: ignore[attr-defined]
     )
     assert finished is not None
     assert finished.status == "success"  # type: ignore[attr-defined]
+
+
+# 功能：验证 restricted 模式只向模型注册全局允许的只读工具
+# 设计：直接检查 Registry Schema，证明限制发生在执行层而不是依赖提示词遵守
+def test_restricted_registry_excludes_mutating_tools(tmp_path: Path) -> None:
+    config = _config()
+    config.deployment.mode = "restricted"
+    config.deployment.fixed_workspace = str(tmp_path)
+    config.deployment.allowed_tools = ["read_file", "list_dir"]
+    runner = AgentRunner(config, provider=_EndTurnProvider(), runs_dir=tmp_path)  # type: ignore[arg-type]
+
+    registry = runner._build_registry(  # type: ignore[attr-defined]
+        TaskManager(tmp_path / "tasks"),
+        workspace=tmp_path,
+    )
+    names = {str(schema["name"]) for schema in registry.tool_schemas()}
+
+    assert names == {"read_file", "list_dir"}
+
+
+# 功能：验证 Skill 白名单不能扩大 restricted 部署白名单
+# 设计：Skill 请求 bash 与 read_file，断言交集仅保留全局允许的 read_file
+def test_restricted_registry_intersects_skill_whitelist(tmp_path: Path) -> None:
+    config = _config()
+    config.deployment.mode = "restricted"
+    config.deployment.fixed_workspace = str(tmp_path)
+    config.deployment.allowed_tools = ["read_file", "list_dir"]
+    runner = AgentRunner(config, provider=_EndTurnProvider(), runs_dir=tmp_path)  # type: ignore[arg-type]
+
+    registry = runner._build_registry(  # type: ignore[attr-defined]
+        TaskManager(tmp_path / "tasks"),
+        workspace=tmp_path,
+        tool_whitelist=["read_file", "bash"],
+    )
+    names = {str(schema["name"]) for schema in registry.tool_schemas()}
+
+    assert names == {"read_file"}
 
 
 # 功能：验证步数耗尽时 run.finished 携带 failed 状态和正确的失败原因

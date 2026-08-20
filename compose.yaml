@@ -1,0 +1,106 @@
+name: kamaclaude
+
+x-kamaclaude-image: &kamaclaude-image
+  image: kamaclaude:local
+  build:
+    context: .
+    dockerfile: Dockerfile
+
+x-database-environment: &database-environment
+  KAMA_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-kama}:${POSTGRES_PASSWORD:-kama_dev_password}@postgres:5432/${POSTGRES_DB:-kamacloud}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kamacloud}
+      POSTGRES_USER: ${POSTGRES_USER:-kama}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kama_dev_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  migration:
+    <<: *kamaclaude-image
+    command:
+      - alembic
+      - upgrade
+      - head
+    environment:
+      <<: *database-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  core:
+    <<: *kamaclaude-image
+    command:
+      - kama-core
+    environment:
+      <<: *database-environment
+      KAMA_HOST: 0.0.0.0
+      KAMA_PORT: "7437"
+      KAMA_LLM_PROVIDER: deepseek
+      KAMA_LLM_DEFAULT_MODEL: deepseek-v4-flash
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?DEEPSEEK_API_KEY must be configured}
+      KAMA_LOG_LEVEL: INFO
+      KAMA_LOG_FORMAT: json
+      KAMA_LOG_FILE: ""
+    volumes:
+      - kama_data:/home/kama/.kama
+      - ./workspace:/workspace
+    working_dir: /workspace
+    depends_on:
+      migration:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import socket; socket.create_connection(('127.0.0.1', 7437), 2).close()
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  web:
+    <<: *kamaclaude-image
+    command:
+      - kama-web
+    environment:
+      KAMA_HOST: core
+      KAMA_PORT: "7437"
+      KAMA_WEB_HOST: 0.0.0.0
+      KAMA_WEB_PORT: "8000"
+      KAMA_WEB_DIST: /app/web/dist
+      KAMA_LOG_LEVEL: INFO
+      KAMA_LOG_FORMAT: json
+      KAMA_LOG_FILE: ""
+    ports:
+      - "8000:8000"
+    depends_on:
+      core:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  kama_data:

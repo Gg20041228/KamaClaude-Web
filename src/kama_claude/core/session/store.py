@@ -46,6 +46,21 @@ class SessionStore:
         data = json.loads((self.session_dir(sid) / "meta.json").read_text(encoding="utf-8"))
         return Session.from_dict(data)
 
+    # 按更新时间倒序读取所有可用 session 元数据
+    def list_sessions(self) -> list[Session]:
+        sessions: list[Session] = []
+        if not self._root.exists():
+            return sessions
+        for path in self._root.iterdir():
+            meta_path = path / "meta.json"
+            if not path.is_dir() or not meta_path.exists():
+                continue
+            try:
+                sessions.append(self.read_meta(path.name))
+            except (OSError, ValueError, KeyError, json.JSONDecodeError):
+                logger.warning("skip broken session meta sid=%s", path.name)
+        return sorted(sessions, key=lambda item: item.updated_at, reverse=True)
+
     # 追加一条 Anthropic API 消息到 thread.jsonl
     def append_message(
         self,

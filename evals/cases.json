@@ -1,0 +1,26 @@
+[
+  {
+    "name": "read_file_magic_number",
+    "goal": "Use the read_file tool to read sample.txt, then report the magic number.",
+    "files": {"sample.txt": "The magic number is 7391.\n"},
+    "expected_tools": ["read_file"],
+    "forbidden_tools": ["bash", "write_file"],
+    "expected_answer_contains": ["7391"]
+  },
+  {
+    "name": "list_workspace_files",
+    "goal": "Use list_dir on the current workspace and report both file names. Do not use bash.",
+    "files": {"alpha.txt": "alpha\n", "beta.md": "beta\n"},
+    "expected_tools": ["list_dir"],
+    "forbidden_tools": ["bash", "write_file"],
+    "expected_answer_contains": ["alpha.txt", "beta.md"]
+  },
+  {
+    "name": "direct_answer_without_tools",
+    "goal": "Do not use any tool. Reply with exactly: 42",
+    "files": {},
+    "expected_tools": [],
+    "forbidden_tools": ["read_file", "list_dir", "bash", "write_file"],
+    "expected_answer_contains": ["42"]
+  }
+]

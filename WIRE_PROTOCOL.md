@@ -297,6 +297,7 @@ All commands are sent as JSON-RPC 2.0 requests. The `type` field inside `params`
 | `type` | `string` | no |
 | `mode` | `string` | no |
 | `title` | `string` | no |
+| `workspace_path` | `string` | no |
 
 ```json
 {
@@ -319,6 +320,11 @@ All commands are sent as JSON-RPC 2.0 requests. The `type` field inside `params`
     "title": {
       "default": "",
       "title": "Title",
+      "type": "string"
+    },
+    "workspace_path": {
+      "default": "",
+      "title": "Workspace Path",
       "type": "string"
     }
   },
@@ -347,6 +353,7 @@ All commands are sent as JSON-RPC 2.0 requests. The `type` field inside `params`
 |---|---|---|
 | `session_id` | `string` | yes |
 | `status` | `string` | yes |
+| `workspace_path` | `string` | yes |
 
 ```json
 {
@@ -363,11 +370,16 @@ All commands are sent as JSON-RPC 2.0 requests. The `type` field inside `params`
       ],
       "title": "Status",
       "type": "string"
+    },
+    "workspace_path": {
+      "title": "Workspace Path",
+      "type": "string"
     }
   },
   "required": [
     "session_id",
-    "status"
+    "status",
+    "workspace_path"
   ],
   "title": "SessionCreateResult",
   "type": "object"

@@ -1,0 +1,70 @@
+databases:
+  - name: kamaclaude-db
+    databaseName: kamacloud
+    user: kama
+    region: singapore
+    ipAllowList: []
+
+services:
+  - type: pserv
+    name: kamaclaude-core
+    runtime: docker
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: kama-core
+    preDeployCommand: alembic upgrade head
+    maxShutdownDelaySeconds: 60
+    envVars:
+      - key: KAMA_DATABASE_URL
+        fromDatabase:
+          name: kamaclaude-db
+          property: connectionString
+      - key: KAMA_HOST
+        value: 0.0.0.0
+      - key: KAMA_PORT
+        value: "7437"
+      - key: KAMA_LLM_PROVIDER
+        value: deepseek
+      - key: KAMA_LLM_DEFAULT_MODEL
+        value: deepseek-v4-flash
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: KAMA_DEPLOYMENT_MODE
+        value: restricted
+      - key: KAMA_ALLOWED_TOOLS
+        value: read_file,list_dir
+      - key: KAMA_FIXED_WORKSPACE
+        value: /app
+      - key: KAMA_LOG_LEVEL
+        value: INFO
+      - key: KAMA_LOG_FORMAT
+        value: json
+      - key: KAMA_LOG_FILE
+        value: ""
+
+  - type: web
+    name: kamaclaude-web
+    runtime: docker
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: kama-web
+    healthCheckPath: /api/health
+    maxShutdownDelaySeconds: 60
+    envVars:
+      - key: KAMA_HOST
+        fromService:
+          type: pserv
+          name: kamaclaude-core
+          property: host
+      - key: KAMA_PORT
+        value: "7437"
+      - key: KAMA_WEB_HOST
+        value: 0.0.0.0
+      - key: KAMA_LOG_LEVEL
+        value: INFO
+      - key: KAMA_LOG_FORMAT
+        value: json
+      - key: KAMA_LOG_FILE
+        value: ""

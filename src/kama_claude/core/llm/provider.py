@@ -17,7 +17,11 @@ _MODEL_CONTEXT_WINDOWS: dict[str, int] = {
     "claude-sonnet-4-6": 200_000,
     "claude-haiku-4-5-20251001": 200_000,
     "claude-opus-4-7": 200_000,
+    "deepseek-v4-flash": 1_000_000,
+    "deepseek-v4-pro": 1_000_000,
 }
+
+_DEEPSEEK_ANTHROPIC_BASE_URL = "https://api.deepseek.com/anthropic"
 
 _MAX_STREAM_RETRIES = 3
 _RETRY_BACKOFF_S = (1.0, 2.0, 4.0)
@@ -148,7 +152,13 @@ class AnthropicProvider:
                 )
             elif block.type == "thinking":
                 # thinking blocks must be passed back verbatim in subsequent requests
-                thinking_blocks.append({"type": "thinking", "thinking": block.thinking, "signature": block.signature})
+                thinking_blocks.append(
+                    {
+                        "type": "thinking",
+                        "thinking": block.thinking,
+                        "signature": block.signature,
+                    }
+                )
 
         return LlmResponse(
             stop_reason=final_message.stop_reason or "end_turn",
@@ -163,3 +173,26 @@ class AnthropicProvider:
                 context_pct=context_pct,
             ),
         )
+
+
+class DeepSeekProvider(AnthropicProvider):
+    """DeepSeek through its official Anthropic-compatible endpoint."""
+
+    def __init__(self, model: str, client: Any = None) -> None:
+        if client is None:
+            api_key = os.environ.get("DEEPSEEK_API_KEY")
+            if not api_key:
+                raise SystemExit("DEEPSEEK_API_KEY not set")
+            client = anthropic.AsyncAnthropic(
+                api_key=api_key,
+                base_url=_DEEPSEEK_ANTHROPIC_BASE_URL,
+            )
+        super().__init__(model=model, client=client)
+
+
+def create_provider(provider: str, model: str) -> AnthropicProvider:
+    if provider == "anthropic":
+        return AnthropicProvider(model)
+    if provider == "deepseek":
+        return DeepSeekProvider(model)
+    raise ValueError(f"unsupported LLM provider: {provider}")

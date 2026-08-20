@@ -1,5 +1,24 @@
 # KamaClaude
 
+## Web 全栈控制台
+
+项目现已支持 React + TypeScript Web 客户端与 FastAPI WebSocket 网关。Web 端可创建和恢复会话、
+流式渲染 LLM 输出、展示工具调用、完成权限审批，并查看上下文占用与子 Agent 状态。
+每个 Session 可绑定独立项目工作区，文件工具仅允许使用工作区内的相对路径，Shell 与子 Agent
+也会继承相同工作目录。
+
+```bash
+# 终端 1：启动 Agent Core
+uv run kama-core
+
+# 终端 2：构建前端并启动 Web 网关
+cd web && npm install && npm run build && cd ..
+uv run kama-web
+```
+
+访问 `http://127.0.0.1:8000`。前端开发时可在 `web/` 下运行 `npm run dev`，Vite 会代理
+`/api` 与 `/ws` 到 Web 网关。
+
 我最近在公众号「卡码大模型」上，更新了很多关于 Agent、codex、Claude工作原理的文章。
 
 这些文章目前已经沉淀在卡码笔记上：[https://notes.kamacoder.com](https://notes.kamacoder.com)
@@ -339,8 +358,6 @@ Python
 如果是 C++、Java、Go或者其他语言选手，做个项目没问题，这个项目写简历上，面试官也不会问你语言问题，而是聚焦Agent的设计与实现。
 
 我们项目专栏上，简历写法，项目亮点，都不强调编程语言，都聚焦Agent原理。
-
-
 
 
 

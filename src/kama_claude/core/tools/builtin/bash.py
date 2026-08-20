@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -39,6 +40,10 @@ class BashTool(BaseTool):
         "required": ["command"],
     }
 
+    # 初始化 Shell 工具，将子进程工作目录绑定到 session 工作区
+    def __init__(self, workspace: Path | None = None) -> None:
+        self._workspace = workspace
+
     # 在子进程中执行 shell 命令，合并 stdout/stderr，超时或非零退出码时返回错误
     async def invoke(self, params: dict[str, object]) -> ToolResult:
         p = BashParams.model_validate(params)
@@ -48,6 +53,7 @@ class BashTool(BaseTool):
         try:
             proc = await asyncio.create_subprocess_shell(
                 command,
+                cwd=self._workspace,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )

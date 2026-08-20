@@ -39,14 +39,23 @@ class WriteFileTool(BaseTool):
         "required": ["path", "content"],
     }
 
+    # 初始化写入工具，可选绑定严格工作区边界
+    def __init__(self, workspace: Path | None = None) -> None:
+        self._workspace = workspace
+
     # 写入文件内容；超 1MB 拒绝；禁止 .. 路径遍历；自动创建父目录
     async def invoke(self, params: dict[str, object]) -> ToolResult:
         p = WriteFileParams.model_validate(params)
         path_str = p.path
         content = p.content
 
-        if ".." in Path(path_str).parts:
+        if self._workspace is not None:
+            from kama_claude.core.tools.workspace import resolve_workspace_path
+            path = resolve_workspace_path(self._workspace, path_str)
+        elif ".." in Path(path_str).parts:
             raise PermissionError(f"path traversal not allowed: {path_str}")
+        else:
+            path = Path(path_str)
 
         encoded = content.encode("utf-8")
         if len(encoded) > _MAX_BYTES:
@@ -56,7 +65,6 @@ class WriteFileTool(BaseTool):
                 error_type="runtime_error",
             )
 
-        path = Path(path_str)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
 

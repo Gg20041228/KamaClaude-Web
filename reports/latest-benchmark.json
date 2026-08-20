@@ -1,0 +1,11 @@
+{
+  "generated_at": "2026-08-20T02:29:07.385689+00:00",
+  "scope": "local framework only; deterministic provider; includes event I/O and read_file",
+  "iterations": 30,
+  "successes": 30,
+  "min_ms": 0.33,
+  "median_ms": 0.34,
+  "p95_ms": 0.44,
+  "max_ms": 0.48,
+  "throughput_per_second": 2849.1
+}

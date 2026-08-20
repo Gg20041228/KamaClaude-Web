@@ -16,6 +16,12 @@ dependencies = [
     "anthropic>=0.25",     # Anthropic LLM SDK（流式 + prompt caching）
     "textual>=0.75",       # 终端 UI 框架（kama-tui）
     "httpx[socks]>=0.28.1",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.34",
+    "sqlalchemy[asyncio]>=2.0,<2.1",
+    "asyncpg>=0.30,<1",
+    "alembic>=1.16,<2",
+    "prometheus-client>=0.22,<1",
 ]
 
 # 安装后可在 PATH 中执行的入口：`kama` / `kama-core` / `kama-tui`
@@ -23,6 +29,7 @@ dependencies = [
 kama = "kama_claude.cli.main:main"
 kama-core = "kama_claude.core.app:run"
 kama-tui = "kama_claude.tui.__main__:main"
+kama-web = "kama_claude.web.app:run"
 
 # ---- Hatch：打 wheel 时从 src 布局收录包 ----
 [tool.hatch.build.targets.wheel]
@@ -33,8 +40,8 @@ packages = ["src/kama_claude"] # 源码在 src/kama_claude
 dev = [
     "ruff>=0.4",            # 快速 linter + import 排序等
     "mypy>=1.10",           # 静态类型检查
-    "pytest>=8.0",          # 单元测试
-    "pytest-asyncio>=0.23", # 异步测试支持
+    "pytest>=8.0,<9",          # 单元测试（现有 event-loop fixture 与 pytest 8 兼容）
+    "pytest-asyncio>=0.23,<1", # 异步测试支持
 ]
 
 # ---- Ruff：统一代码风格 ----
@@ -63,5 +70,5 @@ explicit_package_bases = true # 明确包根，减少隐式命名空间误判
 testpaths = ["tests"]
 asyncio_mode = "auto"
 markers = [
-    "integration: marks tests that call the real Anthropic API (require ANTHROPIC_API_KEY)",
+    "integration: marks tests that may require external services or a real LLM API key",
 ]

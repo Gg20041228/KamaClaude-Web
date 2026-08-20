@@ -15,6 +15,7 @@ class Session:
     title: str
     created_at: str
     updated_at: str
+    workspace_path: str = ""
     run_ids: list[str] = field(default_factory=list)
 
     # 将 Session 转为可写入 meta.json 的普通 dict
@@ -26,6 +27,7 @@ class Session:
             "title": self.title,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "workspace_path": self.workspace_path,
             "run_ids": list(self.run_ids),
         }
 
@@ -39,5 +41,6 @@ class Session:
             title=str(data.get("title", "")),
             created_at=str(data["created_at"]),
             updated_at=str(data["updated_at"]),
+            workspace_path=str(data.get("workspace_path", "")),
             run_ids=[str(x) for x in data.get("run_ids", [])],
         )

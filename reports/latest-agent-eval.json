@@ -1,0 +1,49 @@
+{
+  "generated_at": "2026-08-20T02:29:28.019658+00:00",
+  "provider": "deepseek",
+  "model": "deepseek-v4-flash",
+  "passed": 3,
+  "total": 3,
+  "pass_rate": 1.0,
+  "input_tokens": 5353,
+  "output_tokens": 277,
+  "cases": [
+    {
+      "name": "read_file_magic_number",
+      "passed": true,
+      "status": "success",
+      "latency_ms": 2110.27,
+      "answer": "The magic number in sample.txt is **7391**.",
+      "tool_calls": [
+        "read_file"
+      ],
+      "failures": [],
+      "input_tokens": 1798,
+      "output_tokens": 100
+    },
+    {
+      "name": "list_workspace_files",
+      "passed": true,
+      "status": "success",
+      "latency_ms": 2485.95,
+      "answer": "The current workspace contains these two files:\n\n1. **alpha.txt**\n2. **beta.md**\n\n(There is also a hidden `.runs/` directory, but the only files present are `alpha.txt` and `beta.md`.)",
+      "tool_calls": [
+        "list_dir"
+      ],
+      "failures": [],
+      "input_tokens": 1872,
+      "output_tokens": 154
+    },
+    {
+      "name": "direct_answer_without_tools",
+      "passed": true,
+      "status": "success",
+      "latency_ms": 1258.68,
+      "answer": "42",
+      "tool_calls": [],
+      "failures": [],
+      "input_tokens": 1683,
+      "output_tokens": 23
+    }
+  ]
+}

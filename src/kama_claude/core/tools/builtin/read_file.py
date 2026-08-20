@@ -33,14 +33,21 @@ class ReadFileTool(BaseTool):
         "required": ["path"],
     }
 
+    # 初始化文件工具，可选绑定严格工作区边界
+    def __init__(self, workspace: Path | None = None) -> None:
+        self._workspace = workspace
+
     # 读取文件内容；超 512KB 截断；禁止 .. 路径遍历
     async def invoke(self, params: dict[str, object]) -> ToolResult:
         path_str = ReadFileParams.model_validate(params).path
 
-        if ".." in Path(path_str).parts:
+        if self._workspace is not None:
+            from kama_claude.core.tools.workspace import resolve_workspace_path
+            path = resolve_workspace_path(self._workspace, path_str)
+        elif ".." in Path(path_str).parts:
             raise PermissionError(f"path traversal not allowed: {path_str}")
-
-        path = Path(path_str)
+        else:
+            path = Path(path_str)
         raw = path.read_bytes()  # raises FileNotFoundError if absent
         truncated = len(raw) > _MAX_BYTES
         text = raw[:_MAX_BYTES].decode("utf-8", errors="replace")

@@ -60,6 +60,42 @@ cp .env.example .env
 | `KAMA_LOG_LEVEL` | `INFO` | 日志级别（DEBUG / INFO / WARNING / ERROR） |
 | `KAMA_LOG_FILE` | `~/.kama/logs/core.log` | 日志文件路径（留空则仅输出 stderr） |
 | `KAMA_LOG_FORMAT` | `text` | 日志格式（`text` 或 `json`） |
+| `KAMA_DEPLOYMENT_MODE` | `local` | `local` 保留全部工具；`restricted` 启用公网演示安全边界 |
+| `KAMA_ALLOWED_TOOLS` | 空 | 受限模式仅接受 `read_file,list_dir`，留空时也使用这两个默认值 |
+| `KAMA_FIXED_WORKSPACE` | 空 | 受限模式必填；所有 Session 和工具只能访问此目录 |
+
+### Restricted Mode（安全受限演示）
+
+Restricted Mode 用于降低公网演示 Agent 的风险，不等同于完整的多租户安全系统。它在
+Core 执行层强制只注册 `read_file` 和 `list_dir`，固定所有 Session 的工作区，禁用 MCP
+Server，并拒绝 Skill 扩大工具权限。文件工具会拒绝绝对路径、`..` 越界和目录符号链接
+递归；Docker 覆盖文件进一步使用只读工作区、非 root 用户、删除 Linux capabilities、
+禁止提权，并设置进程、内存和 CPU 上限。
+
+准备只包含可公开内容的演示目录：
+
+```bash
+mkdir -p workspace
+```
+
+使用基础 Compose 与受限覆盖文件共同启动：
+
+```bash
+docker compose -f compose.yaml -f compose.restricted.yaml up -d --build
+docker compose -f compose.yaml -f compose.restricted.yaml ps
+docker compose -f compose.yaml -f compose.restricted.yaml logs -f core web
+```
+
+停止服务：
+
+```bash
+docker compose -f compose.yaml -f compose.restricted.yaml down
+```
+
+> [!WARNING]
+> 当前 Restricted Mode 不提供用户认证、Session 所有权、按用户限流、HTTPS 或账单保护。
+> 公网部署时仍必须放在带访问控制、TLS 和限流的平台/反向代理之后；不要把个人源码、
+> 密钥或隐私文件放进 `workspace`。完成这些外围控制前，只适合本机或受控演示。
 
 ---
 

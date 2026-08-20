@@ -92,6 +92,7 @@ class SpawnAgentTool(BaseTool):
         task_registry: BackgroundTaskRegistry,
         runs_dir: Path,
         session_id: str,
+        workspace: Path | None = None,
         depth: int = 0,
     ) -> None:
         self._provider = provider
@@ -102,6 +103,7 @@ class SpawnAgentTool(BaseTool):
         self._task_registry = task_registry
         self._runs_dir = runs_dir
         self._session_id = session_id
+        self._workspace = (workspace or Path.cwd()).resolve()
         self._depth = depth
 
     # 派生子 agent，前台时阻塞直到完成并返回结果，后台时立即返回 run_id
@@ -125,6 +127,7 @@ class SpawnAgentTool(BaseTool):
             goal=p.prompt,
             max_steps=self._max_steps,
             system_prompt_override=profile.system_prompt if profile else None,
+            workspace_path=str(self._workspace),
         )
 
         child_bus = EventBus()
@@ -235,10 +238,10 @@ class SpawnAgentTool(BaseTool):
 
         registry = ToolRegistry()
         _all_tools = [
-            ReadFileTool(),
-            BashTool(),
-            WriteFileTool(),
-            ListDirTool(),
+            ReadFileTool(self._workspace),
+            BashTool(self._workspace),
+            WriteFileTool(self._workspace),
+            ListDirTool(self._workspace),
         ]
         for t in _all_tools:
             if _allowed(t.name):
@@ -264,6 +267,7 @@ class SpawnAgentTool(BaseTool):
                 task_registry=self._task_registry,
                 runs_dir=self._runs_dir,
                 session_id=self._session_id,
+                workspace=self._workspace,
                 depth=self._depth + 1,
             )
             if _allowed("spawn_agent"):

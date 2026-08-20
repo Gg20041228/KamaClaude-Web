@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 import kama_claude
 from kama_claude.core.bus.commands import (
@@ -30,17 +31,23 @@ from kama_claude.core.bus.commands import (
     SessionCreateResult,
     SessionGetHistoryCommand,
     SessionGetHistoryResult,
+    SessionListCommand,
+    SessionListResult,
     SessionSendMessageCommand,
     SessionSendMessageResult,
+    SessionSummary,
 )
 from kama_claude.core.bus.envelope import EventPushEnvelope
 from kama_claude.core.config import KamaConfig, get_config
 from kama_claude.core.events.bus import EventBus
-from kama_claude.core.llm.provider import AnthropicProvider
+from kama_claude.core.llm.provider import create_provider
 from kama_claude.core.logging_setup import setup_logging
 from kama_claude.core.mcp.server import McpServerManager
 from kama_claude.core.permissions.manager import PermissionManager
 from kama_claude.core.permissions.storage import load_policy_file
+from kama_claude.core.persistence.engine import create_engine, create_session_factory
+from kama_claude.core.persistence.service import SessionPersistenceService
+from kama_claude.core.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from kama_claude.core.runner import AgentRunner
 from kama_claude.core.runs import events_file, new_run_id
 from kama_claude.core.session import SessionManager, SessionStore
@@ -67,6 +74,7 @@ class CoreApp:
         self._sessions: SessionManager | None = None
         self._permission_manager: PermissionManager | None = None
         self._mcp_manager: McpServerManager | None = None
+        self._database_engine: AsyncEngine | None = None
 
     # 处理 core.ping 请求，返回服务版本、运行时长和接收时间
     async def _ping_handler(self, params: dict[str, Any]) -> PongResult:
@@ -110,8 +118,23 @@ class CoreApp:
     async def _session_create_handler(self, params: dict[str, Any]) -> SessionCreateResult:
         assert self._sessions is not None
         cmd = SessionCreateCommand.model_validate(params)
-        session = await self._sessions.create(mode=cmd.mode, title=cmd.title)
-        return SessionCreateResult(session_id=session.id, status=session.status)
+        session = await self._sessions.create(
+            mode=cmd.mode, title=cmd.title, workspace_path=cmd.workspace_path
+        )
+        return SessionCreateResult(
+            session_id=session.id,
+            status=session.status,
+            workspace_path=session.workspace_path,
+        )
+
+    # 返回按更新时间倒序排列的 session 摘要列表
+    async def _session_list_handler(self, params: dict[str, Any]) -> SessionListResult:
+        assert self._sessions is not None
+        SessionListCommand.model_validate(params)
+        sessions = await self._sessions.list_sessions()
+        return SessionListResult(
+            sessions=[SessionSummary.model_validate(item.to_dict()) for item in sessions]
+        )
 
     # 向 session 发送一条用户消息并同步等待对应 run 完成
     async def _session_send_handler(self, params: dict[str, Any]) -> SessionSendMessageResult:
@@ -233,12 +256,27 @@ class CoreApp:
         sessions_root = Path("~/.kama/sessions").expanduser()
         store = SessionStore(sessions_root)
         assert self._config is not None
-        compact_provider = AnthropicProvider(self._config.llm.default_model)
+        compact_provider = create_provider(
+            self._config.llm.provider,
+            self._config.llm.default_model,
+        )
+        persistence: SessionPersistenceService | None = None
+        if self._config.database.url:
+            self._database_engine = create_engine(self._config.database.url)
+            session_factory = create_session_factory(self._database_engine)
+            persistence = SessionPersistenceService(
+                lambda: SqlAlchemyUnitOfWork(session_factory)
+            )
+            logger.info("session persistence: PostgreSQL")
+        else:
+            logger.info("session persistence: files")
 
         self._mcp_manager = McpServerManager()
-        if self._config.mcp.servers:
+        if self._config.mcp.servers and self._config.deployment.mode != "restricted":
             logger.info("mcp: starting %d server(s)", len(self._config.mcp.servers))
             await self._mcp_manager.start_all(self._config.mcp.servers)
+        elif self._config.mcp.servers:
+            logger.warning("mcp: disabled in restricted deployment mode")
 
         self._sessions = SessionManager(
             store,
@@ -251,6 +289,12 @@ class CoreApp:
             ),
             bus=self._bus,
             provider=compact_provider,
+            persistence=persistence,
+            fixed_workspace=(
+                self._config.deployment.fixed_workspace
+                if self._config.deployment.mode == "restricted"
+                else ""
+            ),
         )
 
         server = SocketServer(
@@ -263,6 +307,7 @@ class CoreApp:
         server.register("agent.run", self._agent_run_handler)
         server.register("event.subscribe", self._subscribe_handler)
         server.register("session.create", self._session_create_handler)
+        server.register("session.list", self._session_list_handler)
         server.register("session.send_message", self._session_send_handler)
         server.register("session.get_history", self._session_history_handler)
         server.register("session.close", self._session_close_handler)
@@ -288,6 +333,8 @@ class CoreApp:
         if self._mcp_manager is not None:
             await self._mcp_manager.stop_all()
         await server.stop()
+        if self._database_engine is not None:
+            await self._database_engine.dispose()
         if self._trace is not None:
             await self._trace.stop()
 

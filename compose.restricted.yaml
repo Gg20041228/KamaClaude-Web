@@ -1,0 +1,30 @@
+services:
+  core:
+    environment:
+      KAMA_DEPLOYMENT_MODE: restricted
+      KAMA_ALLOWED_TOOLS: read_file,list_dir
+      KAMA_FIXED_WORKSPACE: /workspace
+    volumes:
+      - ./workspace:/workspace:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1.0
+
+  web:
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 0.5

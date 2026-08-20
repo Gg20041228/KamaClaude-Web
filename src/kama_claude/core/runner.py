@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -13,7 +13,7 @@ from kama_claude.core.context import ExecutionContext
 from kama_claude.core.events.bus import EventBus, EventHandler
 from kama_claude.core.events.writer import EventWriter
 from kama_claude.core.llm.base import LLMProvider
-from kama_claude.core.llm.provider import AnthropicProvider
+from kama_claude.core.llm.provider import create_provider
 from kama_claude.core.loop import AgentLoop
 from kama_claude.core.mcp.server import McpServerManager
 from kama_claude.core.memory.loader import load_context_file
@@ -49,6 +49,7 @@ class RunOutcome:
     status: str
     result: str
     reason: str | None
+    new_messages: list[dict[str, object]] = field(default_factory=list)
 
 
 class AgentRunner:
@@ -88,15 +89,32 @@ class AgentRunner:
         bus: EventBus | None = None,
         child_runs_dir: Path | None = None,
         session_id: str = "",
+        workspace: Path | None = None,
         tool_whitelist: list[str] | None = None,
     ) -> ToolRegistry:
-        allowed: set[str] | None = set(tool_whitelist) if tool_whitelist else None
+        deployment_allowed = (
+            set(self._config.deployment.allowed_tools)
+            if self._config.deployment.mode == "restricted"
+            else None
+        )
+        skill_allowed = set(tool_whitelist) if tool_whitelist is not None else None
+        if deployment_allowed is None:
+            allowed = skill_allowed
+        elif skill_allowed is None:
+            allowed = deployment_allowed
+        else:
+            allowed = deployment_allowed & skill_allowed
 
         def _ok(name: str) -> bool:
             return allowed is None or name in allowed
 
         registry = ToolRegistry()
-        for t in [ReadFileTool(), BashTool(), WriteFileTool(), ListDirTool()]:
+        for t in [
+            ReadFileTool(workspace),
+            BashTool(workspace),
+            WriteFileTool(workspace),
+            ListDirTool(workspace),
+        ]:
             if _ok(t.name):
                 registry.register(t)
         for t in [
@@ -124,6 +142,7 @@ class AgentRunner:
                         task_registry=self._task_registry,
                         runs_dir=runs_dir,
                         session_id=session_id,
+                        workspace=workspace,
                         depth=0,
                     )
                 )
@@ -147,13 +166,29 @@ class AgentRunner:
         run_id: str | None = None,
         session: Session | None = None,
         store: SessionStore | None = None,
+        history: list[dict[str, object]] | None = None,
+        persist_messages: bool = True,
         system_prompt_override: str | None = None,
         tool_whitelist: list[str] | None = None,
     ) -> RunOutcome:
         run_id = run_id or new_run_id()
+        if self._config.deployment.mode == "restricted":
+            workspace = Path(self._config.deployment.fixed_workspace).resolve(strict=True)
+            if (
+                session
+                and session.workspace_path
+                and Path(session.workspace_path).resolve() != workspace
+            ):
+                raise ValueError("session workspace does not match restricted fixed workspace")
+        else:
+            workspace = (
+                Path(session.workspace_path).resolve()
+                if session and session.workspace_path
+                else Path.cwd().resolve()
+            )
         if session is not None and store is not None:
             run_path = store.runs_dir(session.id) / run_id
-            history = store.read_messages(session.id)
+            history = history if history is not None else store.read_messages(session.id)
             notes = store.read_notes(session.id)
         else:
             run_path = self._runs_dir / run_id
@@ -162,7 +197,7 @@ class AgentRunner:
         run_path.mkdir(parents=True, exist_ok=True)
 
         global_ctx = load_context_file(Path("~/.kama/context.md").expanduser())
-        project_ctx = load_context_file(Path(".kama/context.md"))
+        project_ctx = load_context_file(workspace / ".kama/context.md")
 
         task_manager = TaskManager(run_path / ".tasks")
 
@@ -178,6 +213,7 @@ class AgentRunner:
             session_notes=notes,
             global_context=global_ctx,
             project_context=project_ctx,
+            workspace_path=str(workspace),
             system_prompt_override=system_prompt_override,
         )
         prefill_len = len(history)
@@ -188,8 +224,9 @@ class AgentRunner:
 
             cancelled = False
             try:
-                provider: LLMProvider = self._provider or AnthropicProvider(
-                    self._config.llm.default_model
+                provider: LLMProvider = self._provider or create_provider(
+                    self._config.llm.provider,
+                    self._config.llm.default_model,
                 )
                 if self._trace is not None:
                     provider = TracingProvider(
@@ -212,6 +249,7 @@ class AgentRunner:
                     bus=bus,
                     child_runs_dir=child_runs_dir,
                     session_id=session_id_str,
+                    workspace=workspace,
                     tool_whitelist=tool_whitelist,
                 )
                 session_dir = (
@@ -221,7 +259,9 @@ class AgentRunner:
                 )
                 compactor = Compactor(bus, session_dir, session_id_str)
                 loop = AgentLoop(
-                    provider, registry, bus,
+                    provider,
+                    registry,
+                    bus,
                     permission_manager=self._permission_manager,
                     compactor=compactor,
                     compact_threshold=self._config.compaction.auto_threshold,
@@ -249,8 +289,9 @@ class AgentRunner:
                 )
             )
 
-        if session is not None and store is not None:
-            store.append_messages(session.id, context.messages[prefill_len:], run_id=run_id)
+        new_messages = context.messages[prefill_len:]
+        if session is not None and store is not None and persist_messages:
+            store.append_messages(session.id, new_messages, run_id=run_id)
 
         if cancelled:
             raise asyncio.CancelledError()
@@ -259,4 +300,5 @@ class AgentRunner:
             status=context.status,
             result=context.result,
             reason=context.reason,
+            new_messages=new_messages,
         )

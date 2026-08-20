@@ -43,11 +43,32 @@ class SessionCreateCommand(BaseModel):
     type: Literal["session.create"] = "session.create"
     mode: SessionMode = "chat"
     title: str = ""
+    workspace_path: str = ""
 
 
 class SessionCreateResult(BaseModel):
     session_id: str
     status: SessionStatus
+    workspace_path: str
+
+
+class SessionListCommand(BaseModel):
+    type: Literal["session.list"] = "session.list"
+
+
+class SessionSummary(BaseModel):
+    id: str
+    mode: SessionMode
+    status: SessionStatus
+    title: str
+    created_at: str
+    updated_at: str
+    workspace_path: str
+    run_ids: list[str]
+
+
+class SessionListResult(BaseModel):
+    sessions: list[SessionSummary]
 
 
 class SessionSendMessageCommand(BaseModel):
@@ -106,6 +127,7 @@ Command = Annotated[
     | AgentRunCommand
     | EventSubscribeCommand
     | SessionCreateCommand
+    | SessionListCommand
     | SessionSendMessageCommand
     | SessionGetHistoryCommand
     | SessionCloseCommand
