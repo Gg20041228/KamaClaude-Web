@@ -1,363 +1,208 @@
-# KamaClaude
+# KamaClaude Web
 
-## Web 全栈控制台
+一个面向开发者的多客户端 AI Agent 工作台。在课程版 KamaClaude Core 的基础上，项目完成了
+React/TypeScript Web 控制台、FastAPI WebSocket 网关、PostgreSQL 会话持久化、Docker Compose、
+可观测性与安全受限部署等全栈扩展。
 
-项目现已支持 React + TypeScript Web 客户端与 FastAPI WebSocket 网关。Web 端可创建和恢复会话、
-流式渲染 LLM 输出、展示工具调用、完成权限审批，并查看上下文占用与子 Agent 状态。
-每个 Session 可绑定独立项目工作区，文件工具仅允许使用工作区内的相对路径，Shell 与子 Agent
-也会继承相同工作目录。
+> 本仓库是基于 [KamaClaude](https://github.com/youngyangyang04/KamaClaude) 的学习与二次开发项目，
+> 不是 Claude Code 的官方实现。原始 Agent Core 的归属与许可证见
+> [上游仓库](https://github.com/youngyangyang04/KamaClaude) 和本仓库 [LICENSE](./LICENSE)。
+
+## 架构
+
+```mermaid
+flowchart LR
+    Browser[React / TypeScript] <-->|WebSocket| Gateway[FastAPI Web Gateway]
+    Gateway <-->|JSON-RPC 2.0 + NDJSON/TCP| Core[Python Agent Core]
+    Core --> LLM[DeepSeek / Anthropic]
+    Core --> Tools[ToolRegistry + PermissionManager]
+    Core --> DB[(PostgreSQL)]
+    Core --> Events[EventBus / Trace / Metrics]
+```
+
+- **Web UI**：负责工作区选择、Session 管理、流式消息、工具卡片和权限审批。
+- **Web Gateway**：校验浏览器命令，桥接 WebSocket 与 Core IPC，并转发 Core 事件。
+- **Agent Core**：运行 Agent Loop，调用模型与工具，处理权限、上下文、Session 和子 Agent。
+- **PostgreSQL**：持久化 Session、Run 与消息；文件目录继续保存事件和运行产物。
+
+## 已实现能力
+
+### Web 全栈链路
+
+- React + TypeScript 单页控制台
+- WebSocket 长连接、断线重连和请求 ID 映射
+- LLM 流式输出与回复结束状态
+- Session 创建、恢复、自动标题和最近工作区
+- 工具调用生命周期卡片与权限审批
+- 长对话自动滚动和“回到最新消息”交互
+
+### Agent Core
+
+- ReAct 风格 Agent Loop 与多步工具调用
+- Pydantic 参数校验、ToolRegistry 和人工权限决策
+- 工作区路径隔离与 Session 级并发锁
+- Thread、Notes、上下文截断与压缩
+- Skills、Subagents 和 MCP 工具接入
+- JSON-RPC 2.0、NDJSON/TCP 与事件订阅
+
+### 工程化
+
+- PostgreSQL + SQLAlchemy Async + Alembic
+- Docker 多阶段构建与 Docker Compose 三服务编排
+- 结构化日志和 Prometheus 指标
+- Benchmark 与 Agent Eval 脚本
+- Restricted Mode：固定工作区，仅开放 `read_file`、`list_dir`，禁用 MCP
+- Render Blueprint 部署配置（公网部署仍需配置域名和 Cloudflare Access）
+
+## 快速启动
+
+### 前置条件
+
+- Docker Desktop 与 Docker Compose
+- DeepSeek API Key
+
+### 1. 配置环境变量
 
 ```bash
-# 终端 1：启动 Agent Core
-uv run kama-core
+cp .env.example .env
+```
 
-# 终端 2：构建前端并启动 Web 网关
-cd web && npm install && npm run build && cd ..
+在 `.env` 中填写：
+
+```dotenv
+DEEPSEEK_API_KEY=your_deepseek_api_key
+```
+
+不要提交 `.env`。项目只提交不含真实密钥的 `.env.example`。
+
+### 2. 准备工作区并启动
+
+```bash
+mkdir -p workspace
+docker compose up -d --build
+docker compose ps
+```
+
+服务正常后访问：<http://127.0.0.1:8000>
+
+查看日志：
+
+```bash
+docker compose logs -f core web
+```
+
+停止服务：
+
+```bash
+docker compose down
+```
+
+PostgreSQL 数据和 Core 数据分别保存在 Docker named volume 中，普通 `down` 不会删除它们。
+
+## 本地源码开发
+
+要求 Python 3.12、Node.js 22，并安装 [uv](https://docs.astral.sh/uv/)。
+
+```bash
+uv sync
+cd web
+npm ci
+npm run build
+cd ..
+```
+
+分别启动 Core 和 Web Gateway：
+
+```bash
+uv run kama-core
 uv run kama-web
 ```
 
-访问 `http://127.0.0.1:8000`。前端开发时可在 `web/` 下运行 `npm run dev`，Vite 会代理
-`/api` 与 `/ws` 到 Web 网关。
-
-我最近在公众号「卡码大模型」上，更新了很多关于 Agent、codex、Claude工作原理的文章。
-
-这些文章目前已经沉淀在卡码笔记上：[https://notes.kamacoder.com](https://notes.kamacoder.com)
-
-![](docs/images/2026-06-10_09-28-51.jpg)
-
-很多录友反馈：
-
-卡哥，我看了很多文章，也知道 Agent Loop、ReAct、Tool Use、MCP 这些词，但总感觉隔了一层。
-
-很多概念还停留在“知道名词”的阶段。
-
-现在大家找工作。无论你是哪个方向，现在都需要有一个Agent项目。
-
-Agent 这个东西，光看文章还不够。
-
-你得自己实现一个最小版本，亲手把用户输入、拆解任务、loop、工具调用、事件流、权限审批、上下文管理这些链路串起来，才会真正理解：
-
-**所谓 AI Agent，到底是怎么跑起来的。**
-
-目前市面上，哪里那个Agent做的最好，当然是Claude。
-
-所以这次我在知识星球里更新一个新的 AI Agent 项目：
-
-**KamaClaude：从零实现一个本地 Claude Code Agent 系统（mini 版）。**
-
-也可以理解为：我们自己动手实现一个 **minClaude**，不仅实现Agent内核，还是先一套 TUI。
-
-大家可以看一下效果：（接入的是deepseek-v4-flash，当然大家也可以接入其他模型）。
-
-![](docs/images/2026-06-09_19-36-12.jpg)
-
-可以接入命令，可以使用skill，可控制上下文，可压缩：
-
-![](docs/images/2026-06-10_09-38-25.jpg)
-
-可以下达一个稍稍负责的任务，KamaClaude自动完成规划 并执行：
-
-（KamaClaude会先申请一下本地编辑权限）
-
-![](docs/images/2026-06-10_09-41-25.jpg)
-
-然后规划并执行：
-
-![](docs/images/2026-06-10_09-42-43.jpg)
-
-当然，它不是要一比一复刻 Claude Code 的所有产品能力，而是把 Claude Code 这类 AI 编程 Agent 最核心的运行机制拆出来：
-
-* 用户输入一个目标，Agent 能自己规划下一步
-* 模型不是只回答文本，而是能主动发起工具调用
-* 工具调用不是直接裸跑，而是有参数校验和权限审批
-* 执行过程不是黑盒，而是通过事件流实时展示到 TUI
-* 每一次 run 都能留下 events、trace、session 记录，方便复盘和排查
-* 多轮会话不是简单拼接历史，而是有 thread、notes、context 分层记忆
-* 上下文快爆了，不是粗暴截断，而是有水位检测和 compact 压缩
-* 复杂任务可以交给子 Agent，外部工具可以通过 MCP 接进来
-
-我们要做的是一个真正能跑任务、能调工具、能看过程、能管权限、能续上下文、能扩展生态的本地 Agent 运行时。
-
-你学完之后，再看 Claude Code、Codex、Cursor 这些 AI 编程工具，就不会只停留在“它好像很智能”。
-
-你能看懂它背后那条工程主线：
-
-**用户目标 → Agent Loop → 模型思考 → 工具调用 → 结果回填 → 事件展示 → 会话续航。**
-
-### 项目演示
-
-![](docs/images/2026-06-10_10-58-04.jpg)
-
-本视频只在[知识星球](https://programmercarl.com/other/kstar.html)里，带大家演示如何从零运行 KamaClaude，并完成一次完整的 Agent 使用体验：
-
-* 克隆项目和切换阶段分支
-* 配置 `.env`
-* 让 Agent 写一个一个任务
-* 配置 Skill 和 MCP
-* 在 TUI 里看到工具调用、事件流、权限审批和上下文水位
-
-### KamaClaude 长什么样？
-
-KamaClaude 的最终形态是这样的：
-
-![](docs/images/2026-06-10_14-30-58.jpg)
-
-用户不是直接和一个脚本对话，而是通过 `kama` CLI 或 `kama-tui` 连接到常驻的 `kama-core` 守护进程。
-
-真正执行任务的是 Core daemon。
-
-CLI 和 TUI 只是客户端。
-
-这意味着：
-
-* TUI 崩了，Agent 任务不一定要跟着死
-* 后续可以同时接 CLI、TUI、Web 前端
-* 所有任务过程都能通过事件流订阅
-* 所有命令、响应、事件都要通过类型化协议通信
-* Agent 的工具调用、会话记忆、权限审批、上下文压缩，都在同一条运行链路里完成
-
-这就是它和普通 AI Demo 最大的区别：
-
-**普通 Demo 是“调用模型”。KamaClaude 是“搭一个本地 Agent 运行时”。**
-
-### 项目专栏目录
-
-![](docs/images/2026-06-10_11-55-26.jpg)
-
-从项目演示，运行到 项目实战：架构如何设计、环境怎么搭，Agent loop，上下文、可压缩、MCP、skill支持这些如恶化设计。
-
-最后再到求职相关：项目的简历写法、项目亮点、本项目常见面试题，都给大家准备好了。
-
-从**项目源码到答疑，一条龙服务，不用担心学不会，有什么问题都可以在专属微信群提问**：（[知识星球](https://programmercarl.com/other/kstar.html)里每个项目都有专属答疑群）
-
-![](docs/images/2026-06-10_14-34-29.jpg)
-
-扫如下十元代金券，只需要 196 元，加入[知识星球](https://programmercarl.com/other/kstar.html)，你将获得 **20+ 套项目教程专栏 + 源码 + 配套答疑**。
-
-每个项目平均不到十元钱，而且加入星球的服务远不止这些项目。
-
-<div align="center"><img src='docs/images/2026-06-10_16-32-35.jpg' width=400 alt=''> </img></div>
-
-加入知识星球后，记得加如下微信，发动付款截图，拉你到星球交流群：
-
-<div align="center"><img src='docs/images/202505141033981.png' width=400 alt=''> </img></div>
-
-如果你不知道知识星球对自己是否有帮助，可以先加入看看，感受一下星球里的学习氛围。
-
-**三天内（72h）可以全额退款。**
-
-### 项目特色
-
-这个项目，我采用全新的讲解方式，不是一下子直接给大家全部项目代码。
-
-而且分成了 8个阶段，一步一步，带大家实现完整的kamaClaude。
-
-每个阶段都不是堆功能，而是解决一个真实的 Agent 工程问题。
-
-![](docs/images/2026-06-10_11-01-32.jpg)
-
-| 阶段 | 主题 | 这一阶段真正解决的问题 |
-| --- | --- | --- |
-| S0 | 骨架与协议契约 | CLI 和 daemon 通过真实 IPC 完成一次 ping/pong |
-| S1 | Agent 最小闭环 | 一次 `kama run` 从 goal 到 LLM、工具、事件文件完整跑通 |
-| S2 | 事件流外化 | AgentRunner 搬进 daemon，CLI/TUI 通过 IPC 订阅同一份事件流 |
-| S3 | 自主规划与 TUI | Agent 能用任务工具拆解复杂目标，TUI 展示完整执行过程 |
-| Trace | 系统级时间线 | IPC / EventBus / LLM 三层数据流可追踪、可回放 |
-| S4 | 会话与记忆 | 多轮 run 进入同一个 session，thread 和 notes 接住上下文 |
-| S5 | 工具安全 | 工具调用前有参数校验、权限审批、失败分类和重试 |
-| S6 | 上下文治理 | 长会话下有 context 水位、tool_result 截断和 compact |
-| S7 | 扩展边界 | Skills、Subagents、MCP 让 Agent 可组织、可派生、可接外部工具 |
-
-从第一章开始，项目就不是“先写一个脚本，后面再慢慢重构”。
-
-KamaClaude 在 S0 就先把 `kama` CLI 和 `kama-core` daemon 拆开，通过 TCP NDJSON + JSON-RPC 2.0 通信。
-
-这一步看起来比普通脚手架更重，但它换来的是后面所有能力都不用推倒重来：
-
-* TUI 可以复用同一套 IPC
-* 事件订阅可以复用同一套通道
-* 权限审批可以通过事件推到前端
-* trace 可以记录完整请求和响应
-* 后续 Web 前端也可以接入同一个 Core
-
-这就是工程项目里真正值钱的地方。
-
-不是“能不能跑”，而是系统边界一开始就立住。
-
-### 项目架构图
-
-![](docs/images/20260610114820_KamaClaude架构图-分层版.png)
-
-KamaClaude 的核心不是一个 prompt，而是一套完整的本地 Agent 运行链路：
-
-```latex
-用户目标
-  → CLI / TUI
-  → JSON-RPC over NDJSON
-  → kama-core daemon
-  → AgentRunner
-  → AgentLoop
-  → LLM Provider
-  → ToolRegistry
-  → PermissionManager
-  → EventBus
-  → Session Store
-  → TUI 实时渲染 / events.jsonl 持久化 / trace 回放
+前端热更新模式：
+
+```bash
+cd web
+npm run dev
 ```
 
-你学完以后，面试官再问 AI Agent 项目，你就不是说：
+Vite 会把 `/api` 和 `/ws` 代理到本地 FastAPI 网关。
 
-“我调用了大模型 API。”
+## Restricted Mode
 
-而是能说：
+Restricted Mode 面向受控在线演示，在 Agent 执行层强制收窄能力：
 
-* 我实现了 ReAct AgentLoop 和工具调用闭环
-* 我用 EventBus 把 Agent 执行过程外化成事件流
-* 我实现了 TUI 实时渲染、工具折叠块、权限审批卡片
-* 我实现了 Session、thread、notes 三层记忆体系
-* 我实现了上下文水位检测、tool_result 截断、自动 compact 和手动 compact
-* 我实现了 Skills、Subagents、MCP 外部工具接入
-* 我用 pytest、mypy strict、ruff 保证项目质量
-* 我实现了守护进程 + 多客户端架构
-* 我设计了 JSON-RPC 2.0 + NDJSON 的类型化 IPC 协议
+- 所有 Session 使用服务端固定工作区
+- 只向模型注册 `read_file` 与 `list_dir`
+- Skill 白名单不能扩大部署白名单
+- 拒绝绝对路径、`..` 越界及目录符号链接递归
+- 禁用 MCP Server
+- Docker 工作区只读，并限制 capabilities、进程数、CPU 和内存
 
-这就不是“AI 套壳项目”了。
+本地验证受限配置：
 
-这是一个能拿去讲系统设计、异步并发、协议建模、工具安全、上下文工程、多 Agent 编排的高质量项目。
+```bash
+docker compose -f compose.yaml -f compose.restricted.yaml up -d --build
+```
 
-### 项目亮点
+Restricted Mode 不等于完整的生产安全系统。公网开放前仍需配置身份认证、Session 所有权、限流、
+HTTPS 和账单保护。本项目的 Render 方案计划使用 Cloudflare Access 作为公网认证入口。
 
-![](docs/images/2026-06-10_11-48-11.jpg)
+## 测试与质量检查
 
-KamaClaude 最大的亮点，是把 Claude Code 这类 AI 编程 Agent 背后的核心机制，用一个 mini 版工程完整跑通：它不是单进程脚本，而是 `kama-core` daemon + CLI/TUI 多客户端架构；
+```bash
+uv run pytest -q
+uv run ruff check src tests scripts
+uv run mypy src
+```
 
-不是一次性调大模型，而是 ReAct AgentLoop，支持模型思考、工具调用、结果回填和多步执行；
+PostgreSQL 集成测试需要可访问的测试数据库：
 
-不是让模型说执行就执行，而是把工具调用放进 `ToolRegistry` 和 `PermissionManager`，先做参数校验、权限审批、失败分类，再把 tool result 返回给模型；
+```bash
+KAMA_DATABASE_URL=postgresql+asyncpg://user:password@127.0.0.1:5432/kamacloud \
+  uv run pytest tests/integration/test_postgres_persistence.py -q
+```
 
-不是只展示最终答案，而是通过 `EventBus`、events、trace 和 TUI，把 token 流、工具调用、审批、上下文水位都实时展示并可回放；
+Benchmark 和 Agent Eval：
 
-不是简单拼接聊天历史，而是用 session、thread、notes、context 和 compact 做上下文治理；
+```bash
+uv run python scripts/run_agent_benchmark.py
+uv run python scripts/run_agent_eval.py
+```
 
-最后还支持 Skills、Subagents、MCP，把工作流、子 Agent 和外部工具统一接进同一套运行链路。
+## 主要目录
 
-也就是说，这个项目真正能讲的不是“我接了一个大模型接口”，而是“我实现了一个本地 Agent 运行时”。
+```text
+src/kama_claude/core/     Agent Core、Session、工具、权限与持久化
+src/kama_claude/web/      FastAPI WebSocket 网关与 Prometheus 指标
+web/                      React + TypeScript 前端
+alembic/                  PostgreSQL 数据库迁移
+tests/                    单元测试与集成测试
+evals/                    Agent Eval 用例
+compose.yaml              本地完整服务编排
+compose.restricted.yaml   受限演示覆盖配置
+render.yaml               Render 多服务部署 Blueprint
+```
 
+协议说明见 [WIRE_PROTOCOL.md](./WIRE_PROTOCOL.md)，运行与排障说明见
+[RUNBOOK.md](./RUNBOOK.md)。
 
-### 这个项目适合谁？
+## 项目来源与贡献边界
 
-如果你正在准备秋招、春招、实习、社招，想做一个 AI 项目，想了解Agent工作原理，这个项目很适合你。
+课程原项目提供了 KamaClaude Agent Core 的主要学习骨架，包括 CLI/TUI、Agent Loop、工具系统、
+权限审批、上下文管理、Skills、Subagents 与 MCP 等能力。
 
-如果你已经做过 RAG、聊天机器人、AI 助手，想把项目深度往 Agent 工程方向拔高，这个项目也很适合。
+本仓库重点完成并维护以下二次开发：
 
-如果你想理解 Claude Code、Codex、Cursor 这类 AI 编程工具背后的运行时设计，这个项目同样值得系统学一遍。
+- React/TypeScript Web UI
+- FastAPI WebSocket–JSON-RPC 网关
+- Session 工作区隔离和 Web 会话体验
+- PostgreSQL 会话持久化与 Alembic 迁移
+- Docker Compose、日志、指标、Benchmark 和 Eval
+- Restricted Mode 与 Render 部署配置
 
-它不是教你背概念。
+该说明用于明确学习来源和实际贡献，不将课程 Core 包装为个人独立原创。
 
-**它是带你从 S0 到 S7，八个阶段，把一个本地 Agent 工具从零搭出来**。
+## License
 
-每一章都有明确的执行路径，每一阶段都能运行、能验证、能留下文件证据。
-
-你不是最后拿到一个黑盒项目。
-
-你会知道它每一层为什么存在。
-
-### 项目专栏
-
-**本项目为文字专栏讲解方式，不过在项目环境配置，启动，使用上 给大家录制了视频**。
-
-项目专栏把 简历写法、项目亮点、常见面试题 都准备好了，大家做完这个项目可以直接用。
-
-![](docs/images/2026-06-10_12-11-45.jpg)
-
-本项目分成8个阶段完成，每一阶段都有详细讲解：
-
-S0、项目基础架构：
-
-![](docs/images/2026-06-10_12-04-20.jpg)
-
-S1、Agent 第一次运行
-
-![](docs/images/2026-06-10_12-04-40.jpg)
-
-S2、把事件流外化为 IPC
-
-![](docs/images/2026-06-10_12-04-59.jpg)
-
-S3、trace
-
-![](docs/images/2026-06-10_12-05-39.jpg)
-
-S3、Agent 的自主规划
-
-![](docs/images/2026-06-10_12-05-39.jpg)
-
-S4、把 Agent 变成会话伙伴
-
-![](docs/images/2026-06-10_12-05-56.jpg)
-
-S5、给工具加上安全锁
-
-![](docs/images/2026-06-10_12-06-13.jpg)
-
-
-S6、让上下文可控、可压缩、可续航
-
-![](docs/images/2026-06-10_12-06-32.jpg)
-
-S7、Skills、Subagents 与 MCP
-
-![](docs/images/2026-06-10_12-06-51.jpg)
-
-
-### 加入知识星球获取本项目
-
-扫如下十元代金券，只需要 196 元，加入[知识星球](https://programmercarl.com/other/kstar.html)，你将获得 **20+ 套项目教程专栏 + 源码 + 配套答疑**。
-
-每个项目平均不到十元钱，而且加入星球的服务远不止这些项目。
-
-<div align="center"><img src='docs/images/2026-06-10_16-32-35.jpg' width=400 alt=''> </img></div>
-
-加入知识星球后，记得加如下微信，发动付款截图，拉你到星球交流群：
-
-<div align="center"><img src='docs/images/202505141033981.png' width=400 alt=''> </img></div>
-
-
-如果你不知道知识星球对自己是否有帮助，可以先加入看看，感受一下星球里的学习氛围。
-
-**三天内（72h）可以全额退款。**
-
-知识星球 APP 右上角自己申请退款，一个小时到账，全程无套路。
-
-记得是三天内（72h）才能退款。
-
-### QA
-
-**1、这个项目有视频吗**？
-
-项目如何配置环境，启动，部署，运行，已经功能介绍，是有视频的。
-
-主要项目讲解为文字专栏的方式。
-
-项目有专属答疑微信群，不懂得的地方可以在群里提问，我们都会答疑。
-
-**2、这个项目用什么语言开发**？
-
-Python
-
-**3、KamaClaude项目用Python实现，有其他语言版本吗**？
-
-实现一个Agent 关键在于Agent的原理，面试官不会问你 你用什么语言实现的Agent。
-
-就像大家目前看到 Claude原理的文章，没有人会重点强调这是用什么语言实现的，而是强调Claude 这个agent的原理。
-
-所以 在开发 KamaClaude，我们考虑使用python，就是因为python最容易上手。
-
-**4、我是C++、Java、Go或者其他语言选手，能做这个项目吗**？
-
-如果是 C++、Java、Go或者其他语言选手，做个项目没问题，这个项目写简历上，面试官也不会问你语言问题，而是聚焦Agent的设计与实现。
-
-我们项目专栏上，简历写法，项目亮点，都不强调编程语言，都聚焦Agent原理。
-
-
-
+本项目基于 MIT License 开源。原项目版权及本仓库二次开发版权均保留，详见
+[LICENSE](./LICENSE)。
